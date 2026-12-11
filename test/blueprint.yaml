@@ -1,0 +1,249 @@
+name: IOB BP
+version: 1
+formatVersion: 1
+inputs:
+  departmentName:
+    type: string
+    title: Department Name
+  vertical:
+    type: string
+    title: Vertical
+  tier:
+    type: string
+    title: Tier
+    description: |-
+      Gold
+      Silver
+      Platinum
+      Bronze
+  applicationCode:
+    type: string
+    title: Application Code
+    description: <4 Letter Code from ITSM>
+  applicationName:
+    type: string
+    title: Application Name
+  applicationType:
+    type: string
+    title: Application Type
+    description: |-
+      Web
+      App
+      DB
+  criticality:
+    type: string
+    title: Criticality
+    description: |-
+      Critical
+      Non-Critical
+  drRequired:
+    type: boolean
+    title: DR Required?
+    description: |-
+      True
+      False
+    default: false
+  lsrProtected:
+    type: boolean
+    title: LSR Protected?
+    default: false
+  site:
+    type: string
+    title: Site
+    description: |-
+      DC Powai
+      DC Rabale
+      DR Bengaluru
+  environment:
+    type: string
+    title: Environment
+    description: |-
+      PROD
+      DEV
+      UAT
+  osType:
+    type: string
+    title: OS Type
+    description: |-
+      RHEL
+      Windows Server
+  osVersion:
+    type: string
+    title: OS Versions
+    description: |-
+      Windows 2019
+      Windows 2022 
+      RHEL 8.2 
+      RHEL 8.4 
+      RHEL 9.2 
+      RHEL 9.5 
+      RHEL 9.6 
+  networkZone:
+    type: string
+    title: Network Segment
+    description: |-
+      INT_APP
+      INT_WEB
+      EXT_APP
+      EXT_WEB
+      DB
+  flavor:
+    type: string
+    title: Machine Size
+    description: |-
+      Tiny
+      Small
+      Medium
+      Large
+      X-Large
+      XX-Large 
+  additionalDisks:
+    type: array
+    title: Additional Disks
+    minItems: 0
+    maxItems: 10
+    default: []
+    items:
+      type: object
+      properties:
+        diskSizeGB:
+          type: integer
+          title: Disk Size in GB
+          minimum: 10
+          maximum: 2000
+        osMapping:
+          type: string
+          title: OS Mapping
+          description: Drive letter (e.g., E:\) for Windows Server or Mount point (e.g., /data) for RHEL
+  vmCount:
+    type: integer
+    title: VM Count
+  taskId:
+    type: string
+    title: Task ID
+resources:
+  DC_Disk:
+    type: Cloud.vSphere.Disk
+    allocatePerInstance: true
+    properties:
+      capacityGb: '${length(input.additionalDisks) > 0 ? input.additionalDisks[count.index % length(input.additionalDisks)].diskSizeGB : 1}'
+      count: ${length(input.additionalDisks) * input.vmCount}
+      provisioningType: thin
+      osMapping: '${length(input.additionalDisks) > 0 ? input.additionalDisks[count.index % length(input.additionalDisks)].osMapping : ""}'
+      constraints:
+        - tag: 'Site: ${input.site}'
+  DR_Disk:
+    type: Cloud.vSphere.Disk
+    allocatePerInstance: true
+    properties:
+      capacityGb: '${length(input.additionalDisks) > 0 ? input.additionalDisks[count.index % length(input.additionalDisks)].diskSizeGB : 1}'
+      count: '${input.drRequired && !input.lsrProtected ? length(input.additionalDisks) * input.vmCount : 0}'
+      provisioningType: thin
+      osMapping: '${length(input.additionalDisks) > 0 ? input.additionalDisks[count.index % length(input.additionalDisks)].osMapping : ""}'
+      constraints:
+        - tag: 'Site: DR Bengaluru'
+  DC_VM:
+    type: Cloud.vSphere.Machine
+    allocatePerInstance: true
+    properties:
+      image: ${input.osVersion}
+      flavor: ${input.flavor}
+      count: ${input.vmCount}
+      customizationSpec: ${input.osType}
+      itsmCrqNumber: ${env.deploymentName}
+      taskId: ${input.taskId}
+      site: ${input.site}
+      applicationCode: ${input.applicationCode}
+      environment: ${input.environment}
+      applicationType: ${input.applicationType}
+      osType: ${input.osType}
+      criticality: ${input.criticality}
+      networkZone: ${input.networkZone}
+      lsrProtected: ${input.lsrProtected}
+      additionalDisks: ${input.additionalDisks}
+      tags:
+        - key: Application Type
+          value: ${input.applicationType}
+        - key: Department Name
+          value: ${input.departmentName}
+        - key: ITSM CRQ Number
+          value: ${env.deploymentName}
+        - key: Application Name
+          value: ${input.applicationName}
+        - key: Vertical
+          value: ${input.vertical}
+        - key: Site
+          value: ${input.site}
+        - key: Environment
+          value: ${input.environment}
+        - key: Tier
+          value: ${input.tier}
+        - key: Criticality
+          value: ${input.criticality}
+      networks:
+        - network: ${resource.DC_Network.id}
+          assignment: static
+      constraints:
+        - tag: 'Site: ${input.site}'
+        - tag: 'OS Type: ${input.osType == "RHEL" ? "RHEL" : "WIN"}'
+        - tag: 'Application: ${to_upper(input.applicationType)}'
+      attachedDisks: '${length(input.additionalDisks) > 0 ? map_to_object(slice(resource.DC_Disk[*].id, count.index * length(input.additionalDisks), (count.index + 1) * length(input.additionalDisks)), "source") : []}'
+  DR_VM:
+    type: Cloud.vSphere.Machine
+    allocatePerInstance: true
+    properties:
+      image: ${input.osVersion}
+      flavor: ${input.flavor}
+      count: '${input.drRequired && !input.lsrProtected ? input.vmCount : 0}'
+      customizationSpec: ${input.osType}
+      itsmCrqNumber: ${env.deploymentName}
+      taskId: ${input.taskId}
+      site: DR Bengaluru
+      applicationCode: ${input.applicationCode}
+      environment: ${input.environment}
+      applicationType: ${input.applicationType}
+      osType: ${input.osType}
+      criticality: ${input.criticality}
+      networkZone: ${input.networkZone}
+      lsrProtected: ${input.lsrProtected}
+      additionalDisks: ${input.additionalDisks}
+      tags:
+        - key: Application Type
+          value: ${input.applicationType}
+        - key: Department Name
+          value: ${input.departmentName}
+        - key: ITSM CRQ Number
+          value: ${env.deploymentName}
+        - key: Application Name
+          value: ${input.applicationName}
+        - key: Vertical
+          value: ${input.vertical}
+        - key: Site
+          value: ${input.site}
+        - key: Environment
+          value: ${input.environment}
+        - key: Tier
+          value: ${input.tier}
+        - key: Criticality
+          value: ${input.criticality}
+      networks: '${map_by(resource.DR_Network[*], r => {"network": r.id, "assignment": "static"})}'
+      constraints:
+        - tag: 'Site: DR Bengaluru'
+        - tag: 'OS Type: ${input.osType == "RHEL" ? "RHEL" : "WIN"}'
+        - tag: 'Application: ${to_upper(input.applicationType)}'
+      attachedDisks: '${length(input.additionalDisks) > 0 ? map_to_object(slice(resource.DR_Disk[*].id, count.index * length(input.additionalDisks), (count.index + 1) * length(input.additionalDisks)), "source") : []}'
+  DC_Network:
+    type: Cloud.vSphere.Network
+    properties:
+      networkType: existing
+      constraints:
+        - tag: 'Segment Type: ${input.networkZone}'
+        - tag: 'Site: ${input.site}'
+  DR_Network:
+    type: Cloud.vSphere.Network
+    properties:
+      networkType: existing
+      constraints:
+        - tag: 'Segment Type: ${input.networkZone}'
+        - tag: 'Site: DR Bengaluru'
+      count: '${input.drRequired && !input.lsrProtected ? 1 : 0}'
